@@ -154,7 +154,9 @@ def run(args):
             "invent information. You may modify existing slides or add slides.\n" +
             "Poster: " + json.dumps(poster_data, ensure_ascii=False) +
             "\nSlides: " + json.dumps(slide_data, ensure_ascii=False) +
-            "\nOriginal outline: " + json.dumps(outline, ensure_ascii=False) + "\n" + OUTLINE_FORMAT
+            "\nOriginal outline: " + json.dumps(outline, ensure_ascii=False) +
+            "\nThe revised_outline value must follow this format:\n" + OUTLINE_FORMAT +
+            "\nReturn the comparison object with both missing_aspects and revised_outline at the top level."
         )
         write_yaml(output / "comparison.yml", comparison)
         revised = comparison.get("revised_outline")
