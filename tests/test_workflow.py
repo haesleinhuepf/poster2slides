@@ -12,7 +12,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
 
-from poster2slides.cli import run
+from poster2slides.cli import extract_visual_figures, run
 from poster2slides.extract import extract_poster
 from poster2slides.presentation import build_presentation, validate_outline
 
@@ -84,6 +84,19 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_outline(bad, {"figure-1": self.image})
 
+    def test_extract_visual_regions(self):
+        class FakeModel:
+            def ask(self, prompt, images):
+                return {"figures": [{"x": .1, "y": .2, "w": .5, "h": .5}]}
+
+        figures = self.root / "figures"
+        figures.mkdir()
+        paths = []
+        extract_visual_figures(FakeModel(), [self.image], figures, paths)
+        self.assertEqual(len(paths), 1)
+        with Image.open(paths[0]) as cropped:
+            self.assertEqual(cropped.size, (10, 5))
+
     def test_workflow_uses_slide_images_and_revises_deck(self):
         poster = self.root / "poster.svg"
         data = base64.b64encode(image_bytes()).decode()
@@ -115,7 +128,8 @@ class WorkflowTests(unittest.TestCase):
 
         args = argparse.Namespace(poster=poster, template=template, output_dir=self.root / "out",
                                   base_url="http://localhost:11434/v1", model="test", poster_vision=False)
-        with patch("poster2slides.cli.Model", FakeModel), patch("poster2slides.cli.render_pptx", fake_render):
+        with patch("poster2slides.cli.Model", FakeModel), patch("poster2slides.cli.render_pptx", fake_render), \
+                patch("poster2slides.cli.shutil.which", return_value="/usr/bin/libreoffice"):
             run(args)
         result = Presentation(args.output_dir / "presentation.pptx")
         self.assertTrue(any("Recovered finding" in s.text for s in result.slides[-1].shapes if s.has_text_frame))

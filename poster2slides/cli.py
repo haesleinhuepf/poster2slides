@@ -2,16 +2,20 @@
 
 import argparse
 import base64
+import io
 import json
+import math
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 from openai import OpenAI
+from PIL import Image
 
 from .extract import extract_poster, render_poster, render_pptx
-from .presentation import build_presentation
+from .presentation import build_presentation, image_stream
 
 
 OUTLINE_FORMAT = """Return JSON: {"slides":[{"layout":1, "title":"...",
@@ -62,23 +66,71 @@ def review_slides(model, pptx, destination):
     return {"slides": reviews}
 
 
+def extract_visual_figures(model, previews, figures_dir, paths):
+    for preview in previews:
+        response = model.ask(
+            'Locate distinct scientific figures, charts, diagrams, and pictures in this poster page. '
+            'Return JSON {"figures":[{"x":0.1,"y":0.2,"w":0.3,"h":0.4}]}, '
+            'using normalized image coordinates from 0 to 1. Include the whole figure and '
+            'avoid text-only sections and decorative backgrounds. Return an empty list if none.',
+            [preview],
+        )
+        regions = response.get("figures", [])
+        if not isinstance(regions, list):
+            raise ValueError("The model returned invalid figure regions")
+        with Image.open(preview) as page:
+            for region in regions:
+                if not isinstance(region, dict):
+                    raise ValueError("The model returned an invalid figure region")
+                values = [region.get(key) for key in ("x", "y", "w", "h")]
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
+                       not math.isfinite(v) or not 0 <= v <= 1 for v in values):
+                    raise ValueError("The model returned invalid figure coordinates")
+                x, y, w, h = values
+                if not w or not h or x + w > 1 or y + h > 1:
+                    raise ValueError("The model returned an out-of-bounds figure")
+                box = (int(x * page.width), int(y * page.height),
+                       int((x + w) * page.width), int((y + h) * page.height))
+                if box[0] == box[2] or box[1] == box[3]:
+                    continue
+                target = figures_dir / f"figure-{len(paths) + 1}.png"
+                page.crop(box).save(target)
+                paths.append(target)
+
+
 def run(args):
     poster, template, output = args.poster.resolve(), args.template.resolve(), args.output_dir.resolve()
     if not poster.is_file() or not template.is_file():
         raise ValueError("Poster and template must be existing files")
     if poster.suffix.lower() not in (".pdf", ".pptx", ".svg"):
         raise ValueError("Poster must be a PDF, PPTX, or SVG file")
+    if not shutil.which("libreoffice"):
+        raise RuntimeError("LibreOffice is required to render PowerPoint files for visual review.")
     if output.exists() and any(output.iterdir()):
         raise ValueError("Output directory must be empty")
     output.mkdir(parents=True, exist_ok=True)
     figures_dir = output / "figures"
     text, paths = extract_poster(poster, figures_dir)
-    figures = {path.stem: path for path in paths}
-    inventory = {key: str(path.relative_to(output)) for key, path in figures.items()}
     model = Model(args.base_url, args.model)
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         previews = render_poster(poster, temp) if args.poster_vision else []
+        if previews:
+            extract_visual_figures(model, previews, figures_dir, paths)
+        figures = {path.stem: path for path in paths}
+        inventory = {}
+        for key, path in figures.items():
+            image = image_stream(path)
+            if isinstance(image, io.BytesIO):
+                image_path = temp / (key + ".png")
+                image_path.write_bytes(image.getvalue())
+            else:
+                image_path = path
+            description = model.ask(
+                "Describe the visible scientific content of this figure as JSON with a "
+                "description key. Do not invent details.", [image_path],
+            )
+            inventory[key] = {"path": str(path.relative_to(output)), "description": description}
         poster_data = model.ask(
             "Extract scientific poster information as JSON with title, target_audience, "
             "scientific_domain, and sections (introduction, materials, methods, results, "
