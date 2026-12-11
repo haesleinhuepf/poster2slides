@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "poster2slides"
+version = "0.1.0"
+description = "Turn scientific posters into reviewed PowerPoint presentations"
+requires-python = ">=3.10"
+dependencies = [
+    "PyMuPDF>=1.26.7,<2",
+    "python-pptx>=1.0.2,<2",
+    "openai>=2.54.0,<3",
+    "PyYAML>=6.0.3,<7",
+    "defusedxml>=0.7.1,<1",
+    "Pillow>=13.0.0,<14",
+]
+
+[project.scripts]
+poster2slides = "poster2slides.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["poster2slides*"]
